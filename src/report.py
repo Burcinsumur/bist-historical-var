@@ -25,7 +25,7 @@ def _sheet(wb, title, df, widths=None, fmt=None):
     return ws
 
 
-def write_excel(path, summary, stock, pnl, rets, px, source, methodology_note):
+def write_excel(path, summary, stock, pnl, rets, px, source, methodology_note, adjustments=None):
     wb = Workbook()
     wb.remove(wb.active)
 
@@ -63,6 +63,8 @@ def write_excel(path, summary, stock, pnl, rets, px, source, methodology_note):
     p = px.copy()
     p.insert(0, "Tarih", p.index.date)
     _sheet(wb, "Fiyatlar", p, {"Tarih": 12})
+    if adjustments is not None and len(adjustments):
+        _sheet(wb, "Veri Düzeltmeleri", adjustments, {"Tarih": 12}, {"Ham getiri": "0.00%"})
 
     ws = wb.create_sheet("Metodoloji")
     for line in methodology_note.strip().splitlines():

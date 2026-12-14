@@ -10,16 +10,36 @@ import numpy as np
 import pandas as pd
 
 
-def returns_window(prices: pd.DataFrame, window: int = 252, max_ffill: int = 5):
+PRICE_LIMIT = 0.105  # BIST Yıldız/Ana Pazar günlük fiyat marjı %10 (+ yuvarlama payı)
+
+
+def returns_window(prices: pd.DataFrame, window: int = 252, max_ffill: int = 5, asof=None):
     """Son `window` iş günü için basit getiriler.
 
-    Borsa günleri: en az yarısında fiyat bulunan tarihler (Yahoo'daki tekil boş günleri eler).
+    Borsa günleri: en az yarısında fiyat bulunan tarihler. Böylece Yahoo'nun çoğu hissede
+    boş bıraktığı günler (ör. kapanışı henüz yayımlanmamış gün) ve süren seans elenir.
     Tek tük eksik fiyatlar en fazla `max_ffill` gün ileri taşınır (o gün getiri = 0).
     """
+    if asof is not None:
+        prices = prices.loc[:pd.Timestamp(asof)]
     px = prices.loc[prices.notna().sum(axis=1) >= prices.shape[1] * 0.5]
     px = px.ffill(limit=max_ffill).tail(window + 1)
-    rets = px.pct_change().iloc[1:]
+    rets = px.pct_change(fill_method=None).iloc[1:]
     return px, rets
+
+
+def clean_corporate_actions(rets: pd.DataFrame, limit: float = PRICE_LIMIT):
+    """Günlük fiyat marjını aşan getirileri 0'a çeker.
+
+    Seans içinde ±%10'dan büyük hareket mümkün değildir; Yahoo'da görülen bu sıçramalar
+    düzeltilmemiş bölünme / sermaye artırımıdır ve 99.9 VaR'ı tek başına belirler.
+    Döner: (temiz getiriler, düzeltme listesi)
+    """
+    mask = rets.abs() > limit
+    rows, cols = np.where(mask.to_numpy())
+    log = [{"Hisse": rets.columns[c], "Tarih": rets.index[r].date(), "Ham getiri": rets.iat[r, c]}
+           for r, c in zip(rows, cols)]
+    return rets.mask(mask, 0.0), pd.DataFrame(log, columns=["Hisse", "Tarih", "Ham getiri"])
 
 
 def hist_var(pnl: np.ndarray, conf: float = 0.999) -> dict:
@@ -37,8 +57,11 @@ def hist_var(pnl: np.ndarray, conf: float = 0.999) -> dict:
 
 
 def compute(prices: pd.DataFrame, tickers: pd.DataFrame, window: int = 252,
-            conf: float = 0.999, nominal: float = 1.0):
-    px, rets = returns_window(prices, window)
+            conf: float = 0.999, nominal: float = 1.0, asof=None, clean: bool = True):
+    px, rets = returns_window(prices, window, asof=asof)
+    adjustments = pd.DataFrame(columns=["Hisse", "Tarih", "Ham getiri"])
+    if clean:
+        rets, adjustments = clean_corporate_actions(rets)
     pazar = tickers.set_index("ticker")["pazar"]
 
     rows = []
@@ -91,4 +114,5 @@ def compute(prices: pd.DataFrame, tickers: pd.DataFrame, window: int = 252,
     for m in ["YILDIZ", "ANA"]:
         summary[f"{m} alt-portföy VaR %99.9 ampirik (TL)"] = hist_var(
             pnl_by_market[f"{m} K/Z (TL)"].to_numpy(), conf)["var_emp"]
-    return summary, stock, pnl_by_market, rets, px
+    summary["Veri düzeltmesi yapılan gün sayısı"] = len(adjustments)
+    return summary, stock, pnl_by_market, rets, px, adjustments

@@ -27,6 +27,8 @@ VaR interpolasyon: Excel PERCENTILE.INC(getiriler; 0.001) ile aynı; 1. ve 2. en
 ES: kuyruktaki (1 gözlem) kayıpların ortalaması; 252 gözlemde ampirik VaR'a eşittir.
 Portföy: 252 gözlemin tamamı olan hisseler, her biri 1 TL. Günlük portföy K/Z = hisse K/Z'lerinin toplamı;
   portföy VaR'ı bu seriden yeniden hesaplanır (korelasyon ve çeşitlendirme tarihsel veride zaten içeridedir).
+Veri temizliği: ±%10,5'i aşan günlük getiriler (BIST fiyat marjı %10) düzeltilmemiş bölünme/
+  sermaye artırımı sayılır ve 0 alınır; liste 'Veri Düzeltmeleri' sayfasındadır.
 Eksik veri: borsa günü = hisselerin en az yarısında fiyat olan gün; tekil eksik fiyatlar en fazla 5 gün ileri taşınır.
   252 gözlemi eksik (yeni halka arz, uzun süre işlem durdurma) hisseler tek başına raporlanır, portföye alınmaz.
 Uyarı: %99.9 ve 252 gözlemle sonuç tek bir günün kaybına dayanır; istikrarsızdır. Karşılaştırma için
@@ -42,17 +44,23 @@ def main():
     ap.add_argument("--no-kap", action="store_true", help="KAP yerine data/tickers.csv kullan")
     ap.add_argument("--gcs-bucket", default=os.getenv("GCS_BUCKET"))
     ap.add_argument("--out", default="output")
+    ap.add_argument("--prices", default=None, help="Yahoo yerine CSV fiyat dosyası (tools/browser_fetch.js çıktısı)")
+    ap.add_argument("--asof", default=None, help="Değerleme tarihi YYYY-MM-DD (vars. son tam gün)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     tickers, source = get_tickers(use_kap=not a.no_kap)
-    prices = get_prices(tickers["ticker"].tolist())
-    summary, stock, pnl, rets, px = compute(prices, tickers, a.window, a.conf)
+    if a.prices:
+        import pandas as pd
+        prices = pd.read_csv(a.prices, index_col=0, parse_dates=True)
+    else:
+        prices = get_prices(tickers["ticker"].tolist())
+    summary, stock, pnl, rets, px, adj = compute(prices, tickers, a.window, a.conf, asof=a.asof)
 
     os.makedirs(a.out, exist_ok=True)
     asof = summary["Hesap tarihi (son fiyat günü)"]
     path = os.path.join(a.out, f"BIST_VaR_{asof:%Y%m%d}.xlsx")
-    write_excel(path, summary, stock, pnl, rets, px, source, METHOD)
+    write_excel(path, summary, stock, pnl, rets, px, source, METHOD, adj)
     logging.info("Excel yazıldı: %s", path)
 
     if a.gcs_bucket:

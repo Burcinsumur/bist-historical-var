@@ -1,10 +1,11 @@
-# main dalına her push'ta imajı yeniden derler ve Cloud Run Job'u günceller.
+# Her push'ta testleri çalıştırır. GCP'ye dağıtım elle tetiklenir (Actions > ci > Run workflow).
 # GitHub > Settings > Secrets and variables > Actions altında tanımlayın:
 #   GCP_PROJECT_ID, GCP_WIF_PROVIDER, GCP_DEPLOY_SA   (Workload Identity Federation; JSON anahtar gerekmez)
-name: deploy
+name: ci
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 env:
@@ -22,6 +23,7 @@ jobs:
 
   deploy:
     needs: test
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions: { contents: read, id-token: write }
     steps:

@@ -1,60 +1,93 @@
-# BIST Yıldız + Ana Pazar — Tarihsel VaR Raporu
+# BIST Historical VaR — Yıldız Pazar + Ana Pazar
 
-Borsa İstanbul Yıldız Pazar (149) ve Ana Pazar (396) paylarının her biri için ve hepsinden oluşan portföy için
-**1 günlük, %99.9 güven seviyeli, 252 günlük tarihsel simülasyon VaR** hesaplar. Pozisyonlar 1'er TL nominal kabul edilir.
-Çıktı Excel dosyasıdır ve e-posta ile gönderilir. Google Cloud üzerinde her iş günü otomatik çalışır.
+Borsa İstanbul Yıldız Pazar (149) ve Ana Pazar (396) paylarının tamamı için, hisse bazında ve portföy düzeyinde
+**1 günlük, %99,9 güven seviyeli, 252 günlük tarihsel simülasyon VaR** hesaplayan, Excel raporu üreten,
+e-postayla gönderen ve Google Cloud üzerinde her iş günü otomatik çalışan bir risk raporlama aracı.
 
-## Ne yapar
-1. **Hisse listesi:** KAP "Pazarlar" sayfasından güncel Yıldız ve Ana Pazar listesini çeker. Çekemezse `data/tickers.csv` dosyasını kullanır (Borsa İstanbul'un 01.10.2026 pazar dağılımı).
-   > Not: SPK bülteni halka arz ve kota alma onaylarını duyurur. Hangi payın hangi pazarda olduğunu ise Borsa İstanbul belirler ve KAP'ta yayımlanır. Bu yüzden liste kaynağı olarak KAP kullanılır.
-2. **Fiyatlar:** Yahoo Finance'ten (`KOD.IS`) bedelsiz ve temettüye göre düzeltilmiş günlük kapanışları çeker (`yfinance`).
-3. **VaR:** Son 252 günlük getiriyi alır (`P(t)/P(t-1)-1`) ve 1 TL × getiri ile K/Z serisini oluşturur.
-   * **Ampirik VaR:** 252×0,001 = 0,252, yukarı yuvarlanınca 1 eder. Yani bu ölçü **en kötü tek günün kaybıdır** ve ana ölçü olarak kullanılır.
-   * **İnterpolasyonlu VaR:** Excel'deki `PERCENTILE(…;0,001)` ile aynıdır. Kontrol sütununda formülle yeniden hesaplanır.
-   * **Portföy VaR:** Günlük portföy K/Z'si = tüm hisselerin K/Z toplamıdır. VaR bu seri üzerinden yeniden hesaplanır. Çeşitlendirme etkisi ayrıca raporlanır.
-4. **Excel:** Dosyada şu sayfalar vardır: Özet, Hisse VaR, Portföy K-Z, Getiriler, Fiyatlar, Metodoloji.
-5. **E-posta (SMTP)** gönderir ve Excel'i Cloud Storage'a arşivler.
+> **English summary:** End-to-end historical-simulation Value-at-Risk engine for the ~545 stocks on Borsa Istanbul's
+> Star and Main markets. It pulls adjusted daily closes from Yahoo Finance, cleans unadjusted corporate actions,
+> computes 1-day 99.9% VaR / ES per stock and for an equally weighted (1 TRY each) portfolio, writes an auditable
+> Excel report (with in-sheet formula checks), emails it, and runs on a schedule on Google Cloud Run + Cloud Scheduler.
 
-## 1) Bilgisayarda deneme
+## Örnek sonuç — 09.12.2026
+
+Portföy: 252 günlük geçmişi tam olan **508 hisse × 1 TL = 508 TL**
+([examples/BIST_VaR_20261209.xlsx](examples/BIST_VaR_20261209.xlsx))
+
+| Ölçü (1 gün, %99,9) | TL | Nominale oranı |
+|---|---:|---:|
+| Portföy VaR (ampirik) | 31,71 | %6,24 |
+| Portföy VaR (interpolasyonlu) | 30,74 | %6,05 |
+| Hisse VaR'ları toplamı (çeşitlendirmesiz) | 47,01 | %9,25 |
+| Çeşitlendirme etkisi | 15,30 | — |
+| Yıldız Pazar alt portföyü (147 hisse) | 8,70 | %5,92 |
+| Ana Pazar alt portföyü (361 hisse) | 23,01 | %6,37 |
+
+Gözlemler:
+- Portföyün en kötü günü 21.05.2026 oldu (−31,71 TL). Pek çok hissenin en kötü günü de bu tarih.
+- Çok sayıda Ana Pazar hissesinin VaR'ı tam 0,10 TL çıkıyor. Bu hisseler son bir yılda en az bir kez taban oldu.
+  %99,9 VaR'ı burada BIST'in %10 fiyat marjı sınırlıyor.
+- Ham Yahoo verisinde 16 hissede ±%10 marjını aşan sıçrama vardı (düzeltilmemiş bölünme/sermaye artırımı;
+  örneğin tek günde −%93). Temizlenmeseydi bu hisselerin VaR'ı 1 TL'ye yaklaşırdı.
+
+## Metodoloji
+
+| Adım | Uygulama |
+|---|---|
+| Evren | KAP Pazarlar sayfasından güncel Yıldız + Ana Pazar listesi. Yedek: `data/tickers.csv` (01.10.2026 dağılımı) |
+| Fiyat | Yahoo Finance `KOD.IS`, bedelsiz ve temettü düzeltilmiş kapanış |
+| Takvim | Hisselerin en az yarısında fiyat olan günler. Eksik tekil fiyatlar en fazla 5 gün ileri taşınır. Yayımlanmamış kapanışlar ve süren seans böylece elenir |
+| Veri temizliği | \|getiri\| > %10,5 (BIST fiyat marjı %10) olan günler düzeltilmemiş kurumsal işlem sayılır ve 0 alınır. Hepsi raporda listelenir |
+| Getiri | Son 252 günlük basit getiri, 1 TL nominal × getiri = günlük K/Z |
+| VaR | Ampirik: ⌈252 × 0,001⌉ = 1 → en kötü günlük kayıp (ana ölçü). Interpolasyonlu: Excel `PERCENTILE(…;0,001)` ile birebir aynı |
+| ES | Kuyruktaki gözlemlerin ortalaması (252 gözlemde ampirik VaR'a eşit) |
+| Portföy | 252 gözlemi tam olan hisseler. Günlük K/Z toplanır ve VaR bu seriden yeniden hesaplanır, böylece korelasyon tarihsel veride içeride kalır |
+
+**Sınırlar:** %99,9 / 252 gözlemde sonuç tek bir güne dayanır ve oynaktır. Yahoo resmî bir kaynak değildir.
+%10'un altında kalan düzeltilmemiş kurumsal işlemler tespit edilemez.
+
+## Proje yapısı
+
+```
+main.py                     uçtan uca akış (liste → fiyat → VaR → Excel → e-posta / GCS)
+src/tickers.py              KAP'tan pazar listesi, CSV yedeği
+src/prices.py               Yahoo Finance (yfinance) fiyat çekme
+src/var_calc.py             takvim, veri temizliği, hisse ve portföy VaR / ES
+src/report.py               Excel raporu (formüllü kontrol sütunu dahil)
+src/mailer.py               SMTP ile e-posta
+tests/test_var.py           internet gerektirmeyen birim testleri
+tools/browser_fetch.js      sunucudan Yahoo'ya erişilemezse tarayıcıdan fiyat CSV'si indirme
+deploy/gcp_setup.sh         Cloud Run Job + Cloud Scheduler + Secret Manager + GCS kurulumu
+.github/workflows/ci.yml    her push'ta test; GCP'ye elle tetiklenen dağıtım
+```
+
+## Çalıştırma
+
 ```bash
 pip install -r requirements.txt
-python -m tests.test_var          # internet gerektirmeyen birim testleri
-python main.py --no-mail          # output/BIST_VaR_YYYYMMDD.xlsx
-# e-postayla:
-export SMTP_USER=ben@firma.com SMTP_PASSWORD=... MAIL_TO=ben@firma.com,risk@firma.com
-python main.py
+python -m tests.test_var                   # birim testleri
+python main.py --no-mail                   # output/BIST_VaR_YYYYMMDD.xlsx
+python main.py --no-mail --asof 2026-12-09 # belirli bir değerleme tarihi
+python main.py --prices prices.csv         # tarayıcıdan indirilen fiyatlarla (tools/browser_fetch.js)
 ```
-Varsayılan SMTP sunucusu Office 365'tir (`smtp.office365.com:587`). Gmail için `SMTP_HOST=smtp.gmail.com` ayarlayın ve normal şifre yerine bir uygulama şifresi kullanın.
 
-## 2) GitHub'a yükleme
+E-posta göndermek için `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` ve `MAIL_TO` ortam değişkenlerini tanımlayın.
+
+## Google Cloud'da otomatik raporlama
+
 ```bash
-cd bist-var
-git init && git add . && git commit -m "BIST VaR raporu"
-gh repo create bist-var --private --source . --push     # veya GitHub'da boş repo açıp:
-# git remote add origin https://github.com/<kullanici>/bist-var.git && git push -u origin main
+gcloud auth login
+PROJECT_ID=<proje> MAIL_TO=<alıcı> SMTP_USER=<gönderen> ./deploy/gcp_setup.sh
 ```
 
-## 3) Google Cloud kurulumu (tek seferlik)
-1. https://console.cloud.google.com adresinde bir hesap açın, yeni bir proje oluşturun ve **faturalandırmayı (billing)** bağlayın.
-2. [gcloud CLI](https://cloud.google.com/sdk/docs/install) aracını kurun, ardından `gcloud auth login` komutunu çalıştırın.
-3. Repo klasöründe şunu çalıştırın:
-```bash
-PROJECT_ID=projem MAIL_TO=ben@firma.com SMTP_USER=ben@firma.com ./deploy/gcp_setup.sh
-```
-Betik şunları kurar: API'ler, servis hesabı, Secret Manager (SMTP şifresini burada sorar), Artifact Registry imajı, **Cloud Run Job** ve **Cloud Scheduler**. Scheduler işi Pzt–Cum 19:10'da (İstanbul saati) çalıştırır.
-Elle çalıştırmak için: `gcloud run jobs execute bist-var --region europe-west1`
+Bu betik şunları kurar:
+- Container imajını derleyip **Cloud Run Job** oluşturur.
+- **Cloud Scheduler** ile işi Pzt–Cum 19:10'da (İstanbul saati) tetikler.
+- SMTP şifresini **Secret Manager**'da saklar.
+- Raporları **Cloud Storage**'da arşivler.
 
-Maliyet: günde tek çalışan kısa bir iş, Cloud Run ve Scheduler'ın ücretsiz kotası içinde kalır.
+Günde tek kısa çalışma, ücretsiz kotanın içinde kalır.
 
-## 4) GitHub → GCP otomatik dağıtım (isteğe bağlı)
-`.github/workflows/deploy.yml` dosyası `main` dalına her push yapıldığında testleri çalıştırır, imajı yeniden derler ve Cloud Run Job'u günceller.
-Bunun için GitHub repo ayarlarında `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER` ve `GCP_DEPLOY_SA` secret'larını tanımlayın
-(Workload Identity Federation: https://github.com/google-github-actions/auth#setup).
+## Teknolojiler
 
-## Parametreler
-`--window 252` · `--conf 0.999` · `--no-kap` (yalnızca CSV listesi) · `--no-mail` · `--gcs-bucket <ad>`
-
-## Bilinen sınırlar
-* Yahoo Finance resmî bir veri kaynağı değildir. Bazı küçük hisselerde veri eksik ya da hatalı olabilir. Hisse VaR sayfasındaki "Gözlem" ve "En kötü gün" sütunlarını kontrol edin.
-* 252 gözlemi tamamlanmamış hisseler (yeni halka arzlar, uzun süre işlemi durdurulanlar) tek başına raporlanır ama portföye dahil edilmez.
-* KAP sayfasının yapısı değişirse liste otomatik olarak `data/tickers.csv` dosyasından alınır. Bu dosyayı pazar dönemlerinde (Ocak/Nisan/Temmuz/Ekim) güncelleyin.
+Python · pandas · NumPy · openpyxl · yfinance · Docker · Google Cloud Run / Scheduler / Secret Manager / Storage · GitHub Actions

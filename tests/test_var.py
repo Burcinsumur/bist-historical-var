@@ -18,14 +18,26 @@ def test_portfolio():
     idx = pd.bdate_range("2025-01-01", periods=300)
     px = pd.DataFrame(100 * np.cumprod(1 + rng.normal(0, .02, (300, 3)), axis=0), idx, tk.ticker)
     px.iloc[:100, 2] = np.nan  # CCC yeni halka arz -> portföy dışı
-    s, st, pnl, rets, _ = compute(px, tk)
+    s, st, pnl, rets, _, adj = compute(px, tk)
     assert s["Gözlem sayısı"] == 252 and s["Portföydeki hisse (tam 252 gözlem)"] == 2
     expect = -(rets["AAA"] + rets["BBB"]).min()
     assert abs(s["Portföy VaR %99.9 ampirik (TL)"] - expect) < 1e-12
     assert s["Çeşitlendirme etkisi (TL)"] >= -1e-12
 
 
+def test_corporate_action_cleaning():
+    idx = pd.bdate_range("2025-01-01", periods=300)
+    p = pd.Series(100.0, index=idx)
+    p.iloc[200:] = 10.0  # 10:1 bölünme, Yahoo düzeltmemiş
+    p.iloc[150] = 95.0   # normal -%5 gün
+    tk = pd.DataFrame({"ticker": ["AAA"], "pazar": ["ANA"]})
+    s, st, *_ , adj = compute(p.to_frame("AAA"), tk)
+    assert len(adj) == 1 and abs(adj["Ham getiri"].iloc[0] + 0.9) < 1e-12
+    assert abs(st["VaR %99.9 ampirik (TL)"].iloc[0] - 0.05) < 1e-12
+
+
 if __name__ == "__main__":
     test_hist_var()
     test_portfolio()
+    test_corporate_action_cleaning()
     print("tüm testler geçti")
