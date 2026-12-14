@@ -16,6 +16,10 @@ on:
         description: "Değerleme tarihi (YYYY-MM-DD), boş = son kapanış"
         required: false
 
+permissions:
+  contents: read
+  actions: write   # 60 gün kuralına karşı zamanlayıcıyı yenilemek için
+
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -45,3 +49,10 @@ jobs:
           path: output/*.xlsx
           retention-days: 30
           if-no-files-found: ignore
+      - name: Zamanlayıcıyı canlı tut
+        # GitHub, 60 gün değişiklik olmayan public repolarda zamanlanmış iş akışlarını kapatır.
+        # İş akışını her çalışmada yeniden etkinleştirmek bu sayacı sıfırlar.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/daily-report.yml/enable"
