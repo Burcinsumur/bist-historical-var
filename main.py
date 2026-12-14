@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--gcs-bucket", default=os.getenv("GCS_BUCKET"))
     ap.add_argument("--out", default="output")
     ap.add_argument("--prices", default=None, help="Yahoo yerine CSV fiyat dosyası (tools/browser_fetch.js çıktısı)")
+    ap.add_argument("--skip-if-no-session", action="store_true",
+                    help="Bugün (İstanbul) hiçbir hissede fiyat yoksa (tatil) rapor üretmeden çık")
     ap.add_argument("--asof", default=None, help="Değerleme tarihi YYYY-MM-DD (vars. son tam gün)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -55,6 +57,12 @@ def main():
         prices = pd.read_csv(a.prices, index_col=0, parse_dates=True)
     else:
         prices = get_prices(tickers["ticker"].tolist())
+    if a.skip_if_no_session:
+        from datetime import datetime, timedelta, timezone
+        today = (datetime.now(timezone.utc) + timedelta(hours=3)).date()
+        if prices.index.max().date() < today:
+            logging.info("Bugün (%s) seans yok, rapor üretilmedi", today)
+            return
     summary, stock, pnl, rets, px, adj = compute(prices, tickers, a.window, a.conf, asof=a.asof)
 
     os.makedirs(a.out, exist_ok=True)

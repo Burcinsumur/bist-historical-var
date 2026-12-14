@@ -1,0 +1,47 @@
+# Her iş günü 19:10 (İstanbul) VaR raporunu GitHub'ın sunucularında üretir ve e-postayla gönderir.
+# Bilgisayarın açık olması gerekmez.
+#
+# Repo > Settings > Secrets and variables > Actions altında tanımlayın:
+#   SMTP_USER      gönderen Gmail adresi
+#   SMTP_PASSWORD  o hesabın "uygulama şifresi" (normal şifre değil)
+#   MAIL_TO        alıcı(lar), virgülle ayrılmış
+# Alıcı adresi secret'ta durduğu için herkese açık repoda görünmez.
+name: daily-report
+on:
+  schedule:
+    - cron: "10 16 * * 1-5"   # 16:10 UTC = 19:10 İstanbul
+  workflow_dispatch:
+    inputs:
+      asof:
+        description: "Değerleme tarihi (YYYY-MM-DD), boş = son kapanış"
+        required: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: VaR raporu
+        env:
+          SMTP_HOST: smtp.gmail.com
+          SMTP_PORT: "587"
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: |
+          ARGS="--no-kap"
+          if [ "${{ github.event_name }}" = "schedule" ]; then ARGS="$ARGS --skip-if-no-session"; fi
+          if [ -n "${{ inputs.asof }}" ]; then ARGS="$ARGS --asof ${{ inputs.asof }}"; fi
+          python main.py $ARGS
+      - name: Raporu arşivle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bist-var-raporu
+          path: output/*.xlsx
+          retention-days: 30
+          if-no-files-found: ignore

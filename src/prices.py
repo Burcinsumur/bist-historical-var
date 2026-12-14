@@ -1,5 +1,6 @@
 """Yahoo Finance'ten günlük kapanış fiyatlarını çeker (THYAO -> THYAO.IS)."""
 import logging
+import time
 
 import pandas as pd
 import yfinance as yf
@@ -18,8 +19,15 @@ def get_prices(tickers: list[str], period: str = "2y", adjusted: bool = True) ->
     frames = []
     for i in range(0, len(symbols), 100):  # 100'lük gruplar: Yahoo limitlerine takılmamak için
         chunk = symbols[i:i + 100]
-        data = yf.download(chunk, period=period, interval="1d", auto_adjust=adjusted,
-                           progress=False, threads=True, group_by="column")
+        for attempt in range(4):  # Yahoo bulut IP'lerini zaman zaman sınırlar
+            data = yf.download(chunk, period=period, interval="1d", auto_adjust=adjusted,
+                               progress=False, threads=True, group_by="column")
+            if not data.empty and data["Close"].notna().any().sum() > len(chunk) * 0.8:
+                break
+            log.warning("Fiyat grubu eksik geldi, %d. deneme", attempt + 1)
+            time.sleep(20 * (attempt + 1))
+        else:
+            raise RuntimeError(f"Yahoo'dan fiyat alınamadı: {chunk[:3]}...")
         close = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
         if not isinstance(data.columns, pd.MultiIndex):
             close.columns = chunk
@@ -27,5 +35,7 @@ def get_prices(tickers: list[str], period: str = "2y", adjusted: bool = True) ->
         log.info("Fiyatlar: %d/%d", min(i + 100, len(symbols)), len(symbols))
     px = pd.concat(frames, axis=1)
     px.columns = [c.replace(".IS", "") for c in px.columns]
-    px.index = pd.to_datetime(px.index).tz_localize(None).normalize()
+    idx = pd.to_datetime(px.index)
+    px.index = (idx.tz_localize(None) if idx.tz is not None else idx).normalize()
+    px = px.dropna(how="all")
     return px.sort_index()

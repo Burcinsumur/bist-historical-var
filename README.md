@@ -2,12 +2,12 @@
 
 Borsa İstanbul Yıldız Pazar (149) ve Ana Pazar (396) paylarının tamamı için, hisse bazında ve portföy düzeyinde
 **1 günlük, %99,9 güven seviyeli, 252 günlük tarihsel simülasyon VaR** hesaplayan, Excel raporu üreten,
-e-postayla gönderen ve Google Cloud üzerinde her iş günü otomatik çalışan bir risk raporlama aracı.
+e-postayla gönderen ve **GitHub Actions** üzerinde her iş günü otomatik çalışan bir risk raporlama aracı.
 
 > **English summary:** End-to-end historical-simulation Value-at-Risk engine for the ~545 stocks on Borsa Istanbul's
 > Star and Main markets. It pulls adjusted daily closes from Yahoo Finance, cleans unadjusted corporate actions,
 > computes 1-day 99.9% VaR / ES per stock and for an equally weighted (1 TRY each) portfolio, writes an auditable
-> Excel report (with in-sheet formula checks), emails it, and runs on a schedule on Google Cloud Run + Cloud Scheduler.
+> Excel report (with in-sheet formula checks), emails it, and runs every business day on GitHub Actions (Google Cloud Run deployment also included).
 
 ## Örnek sonuç — 09.12.2026
 
@@ -59,6 +59,7 @@ tests/test_var.py           internet gerektirmeyen birim testleri
 tools/browser_fetch.js      sunucudan Yahoo'ya erişilemezse tarayıcıdan fiyat CSV'si indirme
 deploy/gcp_setup.sh         Cloud Run Job + Cloud Scheduler + Secret Manager + GCS kurulumu
 .github/workflows/ci.yml    her push'ta test; GCP'ye elle tetiklenen dağıtım
+.github/workflows/daily-report.yml  her iş günü 19:10 raporu üretip e-postayla gönderir
 ```
 
 ## Çalıştırma
@@ -73,7 +74,18 @@ python main.py --prices prices.csv         # tarayıcıdan indirilen fiyatlarla 
 
 E-posta göndermek için `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` ve `MAIL_TO` ortam değişkenlerini tanımlayın.
 
-## Google Cloud'da otomatik raporlama
+## Otomatik günlük rapor (GitHub Actions)
+
+`.github/workflows/daily-report.yml` her iş günü 19:10'da (İstanbul) GitHub'ın sunucularında çalışır. Adımları:
+- Fiyatları çeker ve VaR'ı hesaplar.
+- Excel'i e-postayla gönderir ve çalışmanın çıktılarına ekler.
+- Resmî tatillerde rapor üretmez.
+
+Bir kez yapılacak ayar: **Settings → Secrets and variables → Actions** altında `SMTP_USER` (gönderen Gmail), `SMTP_PASSWORD`
+(Gmail uygulama şifresi) ve `MAIL_TO` (alıcı) tanımlanır. Alıcı adresi secret'ta durduğu için herkese açık repoda görünmez.
+Elle çalıştırmak için: **Actions → daily-report → Run workflow** (isteğe bağlı değerleme tarihiyle).
+
+## Alternatif: Google Cloud'da otomatik raporlama
 
 ```bash
 gcloud auth login
@@ -90,4 +102,4 @@ Günde tek kısa çalışma, ücretsiz kotanın içinde kalır.
 
 ## Teknolojiler
 
-Python · pandas · NumPy · openpyxl · yfinance · Docker · Google Cloud Run / Scheduler / Secret Manager / Storage · GitHub Actions
+Python · pandas · NumPy · openpyxl · yfinance · GitHub Actions · Docker · Google Cloud Run / Scheduler / Secret Manager / Storage
