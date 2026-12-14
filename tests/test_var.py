@@ -1,0 +1,31 @@
+"""İnternetsiz birim testi: VaR mantığını sentetik veriyle doğrular."""
+import numpy as np
+import pandas as pd
+
+from src.var_calc import compute, hist_var
+
+
+def test_hist_var():
+    pnl = np.arange(-10, 242, dtype=float)  # 252 gözlem, en kötü -10, ikinci -9
+    v = hist_var(pnl, 0.999)
+    assert v["var_emp"] == 10
+    assert abs(v["var_interp"] - (10 - 0.251)) < 1e-12  # PERCENTILE.INC ile aynı
+
+
+def test_portfolio():
+    rng = np.random.default_rng(0)
+    tk = pd.DataFrame({"ticker": ["AAA", "BBB", "CCC"], "pazar": ["YILDIZ", "ANA", "ANA"]})
+    idx = pd.bdate_range("2025-01-01", periods=300)
+    px = pd.DataFrame(100 * np.cumprod(1 + rng.normal(0, .02, (300, 3)), axis=0), idx, tk.ticker)
+    px.iloc[:100, 2] = np.nan  # CCC yeni halka arz -> portföy dışı
+    s, st, pnl, rets, _ = compute(px, tk)
+    assert s["Gözlem sayısı"] == 252 and s["Portföydeki hisse (tam 252 gözlem)"] == 2
+    expect = -(rets["AAA"] + rets["BBB"]).min()
+    assert abs(s["Portföy VaR %99.9 ampirik (TL)"] - expect) < 1e-12
+    assert s["Çeşitlendirme etkisi (TL)"] >= -1e-12
+
+
+if __name__ == "__main__":
+    test_hist_var()
+    test_portfolio()
+    print("tüm testler geçti")

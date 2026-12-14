@@ -1,0 +1,77 @@
+"""BIST Yıldız + Ana Pazar tarihsel VaR raporu (252 gün, %99.9, 1 TL nominal).
+
+Kullanım:
+  python main.py                 # hesapla, Excel üret, e-posta at (SMTP_* tanımlıysa)
+  python main.py --no-mail       # yalnızca Excel üret
+  python main.py --gcs-bucket X  # Excel'i ayrıca gs://X/var-raporlari/ altına arşivle
+"""
+import argparse
+import logging
+import os
+from datetime import date
+
+from src.prices import get_prices
+from src.report import write_excel
+from src.tickers import get_tickers
+from src.var_calc import compute
+
+METHOD = """
+TARİHSEL SİMÜLASYON VaR — METODOLOJİ
+Evren: Borsa İstanbul Yıldız Pazar + Ana Pazar payları (Alt Pazar, YİP, GİP hariç).
+Veri: Yahoo Finance günlük kapanış, bedelsiz/temettü düzeltilmiş (auto_adjust). Sembol: KOD.IS
+Pencere: son 252 işlem günü getirisi (253 kapanış). Getiri = P(t)/P(t-1) - 1.
+Pozisyon: her hisse 1 TL nominal uzun pozisyon; 1 günlük K/Z = getiri x 1 TL.
+Güven seviyesi: %99.9, elde tutma süresi 1 gün.
+VaR ampirik: 252 x 0.001 = 0.252 -> yukarı yuvarlanır = 1. en kötü kayıp (konservatif, ana ölçü).
+VaR interpolasyon: Excel PERCENTILE.INC(getiriler; 0.001) ile aynı; 1. ve 2. en kötü kayıp arasında doğrusal.
+ES: kuyruktaki (1 gözlem) kayıpların ortalaması; 252 gözlemde ampirik VaR'a eşittir.
+Portföy: 252 gözlemin tamamı olan hisseler, her biri 1 TL. Günlük portföy K/Z = hisse K/Z'lerinin toplamı;
+  portföy VaR'ı bu seriden yeniden hesaplanır (korelasyon ve çeşitlendirme tarihsel veride zaten içeridedir).
+Eksik veri: borsa günü = hisselerin en az yarısında fiyat olan gün; tekil eksik fiyatlar en fazla 5 gün ileri taşınır.
+  252 gözlemi eksik (yeni halka arz, uzun süre işlem durdurma) hisseler tek başına raporlanır, portföye alınmaz.
+Uyarı: %99.9 ve 252 gözlemle sonuç tek bir günün kaybına dayanır; istikrarsızdır. Karşılaştırma için
+  %99 ya da daha uzun pencere / filtrelenmiş HS kullanılabilir.
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--window", type=int, default=252)
+    ap.add_argument("--conf", type=float, default=0.999)
+    ap.add_argument("--no-mail", action="store_true")
+    ap.add_argument("--no-kap", action="store_true", help="KAP yerine data/tickers.csv kullan")
+    ap.add_argument("--gcs-bucket", default=os.getenv("GCS_BUCKET"))
+    ap.add_argument("--out", default="output")
+    a = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    tickers, source = get_tickers(use_kap=not a.no_kap)
+    prices = get_prices(tickers["ticker"].tolist())
+    summary, stock, pnl, rets, px = compute(prices, tickers, a.window, a.conf)
+
+    os.makedirs(a.out, exist_ok=True)
+    asof = summary["Hesap tarihi (son fiyat günü)"]
+    path = os.path.join(a.out, f"BIST_VaR_{asof:%Y%m%d}.xlsx")
+    write_excel(path, summary, stock, pnl, rets, px, source, METHOD)
+    logging.info("Excel yazıldı: %s", path)
+
+    if a.gcs_bucket:
+        from google.cloud import storage
+        storage.Client().bucket(a.gcs_bucket).blob(f"var-raporlari/{os.path.basename(path)}") \
+            .upload_from_filename(path)
+
+    if not a.no_mail and os.getenv("SMTP_USER"):
+        from src.mailer import send_report
+        n = summary["Portföydeki hisse (tam 252 gözlem)"]
+        pvar = summary["Portföy VaR %99.9 ampirik (TL)"]
+        undiv = summary["Hisse VaR'ları toplamı (çeşitlendirmesiz)"]
+        body = (f"BIST Yıldız + Ana Pazar tarihsel VaR raporu ({asof:%d.%m.%Y}).\n\n"
+                f"Portföy: {n} hisse x 1 TL\n"
+                f"Portföy VaR %99.9 (1 gün): {pvar:.4f} TL\n"
+                f"Çeşitlendirmesiz toplam: {undiv:.4f} TL\n")
+        send_report(path, f"BIST VaR Raporu - {asof:%d.%m.%Y}", body)
+        logging.info("E-posta gönderildi")
+
+
+if __name__ == "__main__":
+    main()
