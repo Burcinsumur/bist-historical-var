@@ -36,8 +36,22 @@ def test_corporate_action_cleaning():
     assert abs(st["VaR %99.9 ampirik (TL)"].iloc[0] - 0.05) < 1e-12
 
 
+def test_index_var():
+    from src.indices import index_var
+    dates = pd.bdate_range("2025-01-01", periods=253)
+    idx = pd.DataFrame({"XU030": 100.0, "XU100": 100.0}, index=dates)
+    idx.iloc[100:, 0] = 95.0                      # XU030: tek gün -%5
+    pnl = pd.Series(0.0, index=dates[1:]); pnl.iloc[99] = -3.0
+    t, r = index_var(idx, dates, pnl)
+    x = t.set_index("Endeks")
+    assert abs(x.loc["XU030", "VaR %99.9 ampirik (TL)"] - 0.05) < 1e-12
+    assert x.loc["XU050", "Gözlem"] == 0           # veri yoksa boş satır, hata yok
+    assert len(r) == 252
+
+
 if __name__ == "__main__":
     test_hist_var()
     test_portfolio()
     test_corporate_action_cleaning()
+    test_index_var()
     print("tüm testler geçti")

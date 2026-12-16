@@ -25,7 +25,8 @@ def _sheet(wb, title, df, widths=None, fmt=None):
     return ws
 
 
-def write_excel(path, summary, stock, pnl, rets, px, source, methodology_note, adjustments=None):
+def write_excel(path, summary, stock, pnl, rets, px, source, methodology_note, adjustments=None,
+                idx_table=None, idx_rets=None):
     wb = Workbook()
     wb.remove(wb.active)
 
@@ -58,6 +59,14 @@ def write_excel(path, summary, stock, pnl, rets, px, source, methodology_note, a
             "ES %99.9 (TL)": money, "Günlük vol": "0.00%", "Kontrol: Excel PERCENTILE.INC": money,
             "Son Fiyat": "#,##0.00"})
 
+    if idx_table is not None:
+        fmt = {c: "0.0000" for c in idx_table.columns if "TL)" in c and "Nominal" not in c}
+        fmt.update({c: "0.00%" for c in idx_table.columns if c.startswith(("Günlük vol", "Portföyün en kötü"))})
+        fmt.update({"Son kapanış": "#,##0.00", "Portföy K/Z ile korelasyon": "0.00"})
+        _sheet(wb, "Endeksler", idx_table, {"Ad": 30, "En kötü gün": 12}, fmt)
+        ir = idx_rets.copy()
+        ir.insert(0, "Tarih", ir.index.date)
+        _sheet(wb, "Endeks Getirileri", ir, {"Tarih": 12}, {c: "0.00%" for c in idx_rets.columns})
     _sheet(wb, "Portföy K-Z", pnl, {"Tarih": 12}, {c: "#,##0.0000" for c in pnl.columns[1:]})
     _sheet(wb, "Getiriler", r, {"Tarih": 12}, {c: "0.00%" for c in rets.columns})
     p = px.copy()

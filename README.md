@@ -41,6 +41,7 @@ Gözlemler:
 | Getiri | Son 252 günlük basit getiri, 1 TL nominal × getiri = günlük K/Z |
 | VaR | Ampirik: ⌈252 × 0,001⌉ = 1 → en kötü günlük kayıp (ana ölçü). Interpolasyonlu: Excel `PERCENTILE(…;0,001)` ile birebir aynı |
 | ES | Kuyruktaki gözlemlerin ortalaması (252 gözlemde ampirik VaR'a eşit) |
+| Endeksler | XU030, XU050 ve XU100 aynı pencere ve yöntemle, 1 TL nominal. Karşılaştırma için portföy VaR'ı 1 TL'ye ölçeklenerek aynı tabloda verilir |
 | Portföy | 252 gözlemi tam olan hisseler. Günlük K/Z toplanır ve VaR bu seriden yeniden hesaplanır, böylece korelasyon tarihsel veride içeride kalır |
 
 **Sınırlar:** %99,9 / 252 gözlemde sonuç tek bir güne dayanır ve oynaktır. Yahoo resmî bir kaynak değildir.
@@ -53,6 +54,7 @@ main.py                     uçtan uca akış (liste → fiyat → VaR → Excel
 src/tickers.py              KAP'tan pazar listesi, CSV yedeği
 src/prices.py               Yahoo Finance (yfinance) fiyat çekme
 src/var_calc.py             takvim, veri temizliği, hisse ve portföy VaR / ES
+src/indices.py              XU030 / XU050 / XU100 endeks VaR'ı
 src/report.py               Excel raporu (formüllü kontrol sütunu dahil)
 src/mailer.py               SMTP ile e-posta
 tests/test_var.py           internet gerektirmeyen birim testleri

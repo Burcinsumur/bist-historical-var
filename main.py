@@ -29,6 +29,8 @@ Portföy: 252 gözlemin tamamı olan hisseler, her biri 1 TL. Günlük portföy 
   portföy VaR'ı bu seriden yeniden hesaplanır (korelasyon ve çeşitlendirme tarihsel veride zaten içeridedir).
 Veri temizliği: ±%10,5'i aşan günlük getiriler (BIST fiyat marjı %10) düzeltilmemiş bölünme/
   sermaye artırımı sayılır ve 0 alınır; liste 'Veri Düzeltmeleri' sayfasındadır.
+Endeksler: XU030, XU050, XU100 aynı pencere ve yöntemle, 1 TL nominal; karşılaştırma için portföy VaR'ı
+  1 TL'ye ölçeklenerek aynı tabloda verilir. Endeks getirilerine veri temizliği uygulanmaz.
 Eksik veri: borsa günü = hisselerin en az yarısında fiyat olan gün; tekil eksik fiyatlar en fazla 5 gün ileri taşınır.
   252 gözlemi eksik (yeni halka arz, uzun süre işlem durdurma) hisseler tek başına raporlanır, portföye alınmaz.
 Uyarı: %99.9 ve 252 gözlemle sonuç tek bir günün kaybına dayanır; istikrarsızdır. Karşılaştırma için
@@ -65,10 +67,34 @@ def main():
             return
     summary, stock, pnl, rets, px, adj = compute(prices, tickers, a.window, a.conf, asof=a.asof)
 
+    # Endeksler (XU030 / XU050 / XU100): aynı pencere, aynı yöntem, 1 TL nominal
+    import pandas as pd
+    from src.indices import get_index_prices, index_var
+    port_pnl = pd.Series(pnl["Portföy K/Z (TL)"].to_numpy(), index=rets.index)
+    try:
+        idx_px = get_index_prices() if not a.prices else pd.DataFrame()
+    except Exception as e:  # noqa: BLE001 - endeks verisi gelmezse ana rapor yine gitsin
+        logging.warning("Endeks verisi alınamadı: %s", e)
+        idx_px = pd.DataFrame()
+    idx_table = idx_rets = None
+    if not idx_px.empty:
+        idx_table, idx_rets = index_var(idx_px, px.index, port_pnl, a.conf)
+        n_port = summary["Portföydeki hisse (tam 252 gözlem)"]
+        idx_table.loc[len(idx_table)] = {
+            "Endeks": "PORTFÖY", "Ad": f"Eşit ağırlıklı {n_port} hisse (1 TL'ye ölçekli)",
+            "Gözlem": len(port_pnl), "Nominal (TL)": 1.0,
+            "VaR %99.9 ampirik (TL)": summary["Portföy VaR %99.9 ampirik (TL)"] / n_port,
+            "VaR %99.9 interpolasyon (TL)": summary["Portföy VaR %99.9 interpolasyon (TL)"] / n_port,
+            "ES %99.9 (TL)": summary["Portföy ES %99.9 (TL)"] / n_port,
+            "Günlük vol": port_pnl.std() / n_port,
+            "En kötü gün": port_pnl.idxmin().date()}
+        for _, r in idx_table.iloc[:-1].iterrows():
+            summary[f"{r['Endeks']} VaR %99.9 (1 TL)"] = r["VaR %99.9 ampirik (TL)"]
+
     os.makedirs(a.out, exist_ok=True)
     asof = summary["Hesap tarihi (son fiyat günü)"]
     path = os.path.join(a.out, f"BIST_VaR_{asof:%Y%m%d}.xlsx")
-    write_excel(path, summary, stock, pnl, rets, px, source, METHOD, adj)
+    write_excel(path, summary, stock, pnl, rets, px, source, METHOD, adj, idx_table, idx_rets)
     logging.info("Excel yazıldı: %s", path)
 
     if a.gcs_bucket:
@@ -85,6 +111,9 @@ def main():
                 f"Portföy: {n} hisse x 1 TL\n"
                 f"Portföy VaR %99.9 (1 gün): {pvar:.4f} TL\n"
                 f"Çeşitlendirmesiz toplam: {undiv:.4f} TL\n")
+        if idx_table is not None:
+            body += "\nEndeksler (1 TL nominal, VaR %99.9, 1 gün):\n" + "".join(
+                f"  {r['Endeks']}: {r['VaR %99.9 ampirik (TL)']:.4f} TL\n" for _, r in idx_table.iterrows())
         send_report(path, f"BIST VaR Raporu - {asof:%d.%m.%Y}", body)
         logging.info("E-posta gönderildi")
 
