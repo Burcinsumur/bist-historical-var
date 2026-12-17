@@ -47,8 +47,8 @@ def main():
     ap.add_argument("--gcs-bucket", default=os.getenv("GCS_BUCKET"))
     ap.add_argument("--out", default="output")
     ap.add_argument("--prices", default=None, help="Yahoo yerine CSV fiyat dosyası (tools/browser_fetch.js çıktısı)")
-    ap.add_argument("--skip-if-no-session", action="store_true",
-                    help="Bugün (İstanbul) hiçbir hissede fiyat yoksa (tatil) rapor üretmeden çık")
+    ap.add_argument("--state-file", default=None,
+                    help="Son gönderilen değerleme tarihinin tutulduğu dosya; aynı gün ikinci kez gönderilmez")
     ap.add_argument("--asof", default=None, help="Değerleme tarihi YYYY-MM-DD (vars. son tam gün)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -59,13 +59,22 @@ def main():
         prices = pd.read_csv(a.prices, index_col=0, parse_dates=True)
     else:
         prices = get_prices(tickers["ticker"].tolist())
-    if a.skip_if_no_session:
-        from datetime import datetime, timedelta, timezone
-        today = (datetime.now(timezone.utc) + timedelta(hours=3)).date()
-        if prices.index.max().date() < today:
-            logging.info("Bugün (%s) seans yok, rapor üretilmedi", today)
+    # Değerleme tarihi: kapanışı kesinleşmiş son seans. GitHub zamanlanmış görevleri saatlerce
+    # gecikebildiği için, iş ne zaman çalışırsa çalışsın gün içi (seans devam eden) fiyat kullanılmaz.
+    from datetime import datetime, timedelta, timezone
+    now_ist = datetime.now(timezone.utc) + timedelta(hours=3)
+    cutoff = now_ist.date() if now_ist.hour * 60 + now_ist.minute >= 18 * 60 + 30 \
+        else now_ist.date() - timedelta(days=1)
+    asof_limit = a.asof or cutoff.isoformat()
+    covered = prices.loc[:asof_limit]
+    covered = covered[covered.notna().sum(axis=1) >= prices.shape[1] * 0.5]
+    session = covered.index.max().date()
+    if a.state_file and not a.asof:
+        last = open(a.state_file).read().strip() if os.path.exists(a.state_file) else ""
+        if last and session.isoformat() <= last:
+            logging.info("%s kapanışlı rapor zaten gönderildi (son: %s); çıkılıyor", session, last)
             return
-    summary, stock, pnl, rets, px, adj = compute(prices, tickers, a.window, a.conf, asof=a.asof)
+    summary, stock, pnl, rets, px, adj = compute(prices, tickers, a.window, a.conf, asof=asof_limit)
 
     # Endeksler (XU030 / XU050 / XU100): aynı pencere, aynı yöntem, 1 TL nominal
     import pandas as pd
@@ -116,6 +125,10 @@ def main():
                 f"  {r['Endeks']}: {r['VaR %99.9 ampirik (TL)']:.4f} TL\n" for _, r in idx_table.iterrows())
         send_report(path, f"BIST VaR Raporu - {asof:%d.%m.%Y}", body)
         logging.info("E-posta gönderildi")
+        if a.state_file and not a.asof:
+            os.makedirs(os.path.dirname(a.state_file) or ".", exist_ok=True)
+            with open(a.state_file, "w") as f:
+                f.write(asof.isoformat() + "\n")
 
 
 if __name__ == "__main__":

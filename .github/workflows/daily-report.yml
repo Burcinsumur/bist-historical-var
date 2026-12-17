@@ -8,8 +8,15 @@
 # Alıcı adresi secret'ta durduğu için herkese açık repoda görünmez.
 name: daily-report
 on:
+  # GitHub zamanlanmış işleri saatlerce geciktirebiliyor. Bu yüzden seans kapanışından sonra
+  # birkaç deneme var; ilk başarılı olan o günün kapanış raporunu gönderir, diğerleri
+  # state/last_sent.txt'ye bakıp aynı günü tekrar göndermez.
   schedule:
-    - cron: "10 16 * * 1-5"   # 16:10 UTC = 19:10 İstanbul
+    - cron: "17 16 * * 1-5"   # 19:17 İstanbul
+    - cron: "47 16 * * 1-5"   # 19:47
+    - cron: "23 17 * * 1-5"   # 20:23
+    - cron: "41 18 * * 1-5"   # 21:41
+    - cron: "13 4 * * 2-6"    # ertesi sabah 07:13 (yedek)
   workflow_dispatch:
     inputs:
       asof:
@@ -17,8 +24,12 @@ on:
         required: false
 
 permissions:
-  contents: read
+  contents: write  # state/last_sent.txt güncellemesi için
   actions: write   # 60 gün kuralına karşı zamanlayıcıyı yenilemek için
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: false
 
 jobs:
   report:
@@ -37,10 +48,18 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
         run: |
-          ARGS="--no-kap"
-          if [ "${{ github.event_name }}" = "schedule" ]; then ARGS="$ARGS --skip-if-no-session"; fi
+          ARGS="--no-kap --state-file state/last_sent.txt"
           if [ -n "${{ inputs.asof }}" ]; then ARGS="$ARGS --asof ${{ inputs.asof }}"; fi
           python main.py $ARGS
+      - name: Gönderilen tarihi kaydet
+        run: |
+          if [ -n "$(git status --porcelain state/)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state/last_sent.txt
+            git commit -m "Rapor gönderildi: $(cat state/last_sent.txt)"
+            git push
+          fi
       - name: Raporu arşivle
         if: always()
         uses: actions/upload-artifact@v4

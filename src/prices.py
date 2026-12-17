@@ -34,6 +34,16 @@ def get_prices(tickers: list[str], period: str = "2y", adjusted: bool = True) ->
         frames.append(close)
         log.info("Fiyatlar: %d/%d", min(i + 100, len(symbols)), len(symbols))
     px = pd.concat(frames, axis=1)
+    # Paralel indirmede tek tük hisseler düşebiliyor (yfinance önbellek kilidi); tek tek yeniden dene
+    missing = [c for c in px.columns if px[c].isna().all()]
+    for sym in missing:
+        d = yf.download(sym, period=period, interval="1d", auto_adjust=adjusted,
+                        progress=False, threads=False)
+        if not d.empty:
+            close = d["Close"]
+            px[sym] = close.iloc[:, 0] if isinstance(close, pd.DataFrame) else close
+    if missing:
+        log.info("Tek tek yeniden denenen: %d hisse", len(missing))
     px.columns = [c.replace(".IS", "") for c in px.columns]
     idx = pd.to_datetime(px.index)
     px.index = (idx.tz_localize(None) if idx.tz is not None else idx).normalize()
